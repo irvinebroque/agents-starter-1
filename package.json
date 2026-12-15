@@ -16,8 +16,8 @@
     "deploy": "vite build && wrangler deploy",
     "types": "wrangler types env.d.ts",
     "format": "oxfmt --write .",
-    "lint": "oxlint src/",
-    "check": "oxfmt --check . && oxlint src/ && tsc"
+    "lint": "oxlint .",
+    "check": "oxfmt --check . && npm run lint && tsc"
   },
   "dependencies": {
     "@cloudflare/ai-chat": "^0.9.3",
@@ -34,6 +34,7 @@
   },
   "devDependencies": {
     "@babel/plugin-proposal-decorators": "^8.0.2",
+    "@cloudflare/oxlint-config": "^0.3.0",
     "@cloudflare/vite-plugin": "^1.46.0",
     "@rolldown/plugin-babel": "^0.2.3",
     "@tailwindcss/vite": "^4.3.1",
@@ -42,11 +43,15 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.3",
     "oxfmt": "^0.56.0",
-    "oxlint": "^1.71.0",
+    "oxlint": "^1.98.0",
     "tailwindcss": "^4.3.1",
+    "tsrs": "^7.1.0-rc.4",
     "typescript": "^6.0.3",
     "vite": "^8.1.0",
     "wrangler": "^4.113.0"
+  },
+  "engines": {
+    "node": "^22.18.0 || >=24.0.0"
   },
   "allowScripts": {
     "core-js-pure@3.49.0": true,

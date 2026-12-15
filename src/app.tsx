@@ -1,7 +1,8 @@
 import { Suspense, useCallback, useState, useEffect, useRef } from "react";
 import { useAgent } from "agents/react";
 import { useAgentChat } from "@cloudflare/ai-chat/react";
-import { getToolName, isToolUIPart, type UIMessage } from "ai";
+import { getToolName, isToolUIPart } from "ai";
+import type { UIMessage } from "ai";
 import type { MCPServersState } from "agents";
 import type { ChatAgent } from "./server";
 import {
@@ -61,8 +62,14 @@ function createAttachment(file: File): Attachment {
 function fileToDataUri(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = reject;
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        resolve(reader.result);
+      } else {
+        reject(new Error("Expected an image data URL"));
+      }
+    };
+    reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
 }
@@ -97,10 +104,14 @@ function ThemeToggle() {
 // ── Tool rendering ────────────────────────────────────────────────────
 
 function ToolIO({ label, value }: { label: string; value: unknown }) {
-  if (value === undefined || value === null) return null;
+  if (value === undefined || value === null) {
+    return null;
+  }
   const text =
     typeof value === "string" ? value : JSON.stringify(value, null, 2);
-  if (!text) return null;
+  if (!text) {
+    return null;
+  }
   return (
     <div className="mt-1">
       <Text size="xs" variant="secondary" bold>
@@ -123,7 +134,9 @@ function ToolPartView({
     approved: boolean;
   }) => void;
 }) {
-  if (!isToolUIPart(part)) return null;
+  if (!isToolUIPart(part)) {
+    return null;
+  }
   const toolName = getToolName(part);
 
   // Completed
@@ -146,8 +159,8 @@ function ToolPartView({
   }
 
   // Needs approval
-  if ("approval" in part && part.state === "approval-requested") {
-    const approvalId = (part.approval as { id?: string })?.id;
+  if (part.state === "approval-requested") {
+    const approvalId = part.approval.id;
     return (
       <div className="flex justify-start">
         <Surface className="max-w-[85%] px-4 py-3 rounded-xl ring-2 ring-kumo-warning">
@@ -196,8 +209,7 @@ function ToolPartView({
   // Rejected / denied
   if (
     part.state === "output-denied" ||
-    ("approval" in part &&
-      (part.approval as { approved?: boolean })?.approved === false)
+    (part.state === "approval-responded" && !part.approval.approved)
   ) {
     return (
       <div className="flex justify-start">
@@ -263,7 +275,7 @@ function Chat() {
   const [connected, setConnected] = useState(false);
   const [input, setInput] = useState("");
   const [showDebug, setShowDebug] = useState(false);
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [attachments, setAttachments] = useState<Array<Attachment>>([]);
   const [isDragging, setIsDragging] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -281,22 +293,39 @@ function Chat() {
   const [isAddingServer, setIsAddingServer] = useState(false);
   const mcpPanelRef = useRef<HTMLDivElement>(null);
 
+  const reportError = (title: string) => (error: unknown) => {
+    toasts.add({
+      variant: "error",
+      title,
+      description: error instanceof Error ? error.message : undefined
+    });
+  };
+
   const agent = useAgent<ChatAgent>({
     agent: "ChatAgent",
     onOpen: useCallback(() => setConnected(true), []),
     onClose: useCallback(() => setConnected(false), []),
-    onError: useCallback(
-      (error: Event) => console.error("WebSocket error:", error),
-      []
-    ),
+    onError: useCallback(() => {
+      toasts.add({ variant: "error", title: "WebSocket connection failed" });
+    }, [toasts]),
     onMcpUpdate: useCallback((state: MCPServersState) => {
       setMcpState(state);
     }, []),
     onMessage: useCallback(
-      (message: MessageEvent) => {
+      (message: MessageEvent<unknown>) => {
+        if (typeof message.data !== "string") {
+          return;
+        }
         try {
-          const data = JSON.parse(String(message.data));
-          if (data.type === "scheduled-task") {
+          const data: unknown = JSON.parse(message.data);
+          if (
+            typeof data === "object" &&
+            data !== null &&
+            "type" in data &&
+            data.type === "scheduled-task" &&
+            "description" in data &&
+            typeof data.description === "string"
+          ) {
             toasts.add({
               title: "Scheduled task completed",
               description: data.description,
@@ -313,12 +342,12 @@ function Chat() {
 
   // Close MCP panel when clicking outside
   useEffect(() => {
-    if (!showMcpPanel) return;
+    if (!showMcpPanel) {
+      return;
+    }
     function handleClickOutside(e: MouseEvent) {
-      if (
-        mcpPanelRef.current &&
-        !mcpPanelRef.current.contains(e.target as Node)
-      ) {
+      const panel = mcpPanelRef.current;
+      if (panel && !e.composedPath().includes(panel)) {
         setShowMcpPanel(false);
       }
     }
@@ -327,25 +356,21 @@ function Chat() {
   }, [showMcpPanel]);
 
   const handleAddServer = async () => {
-    if (!mcpName.trim() || !mcpUrl.trim()) return;
+    if (!mcpName.trim() || !mcpUrl.trim()) {
+      return;
+    }
     setIsAddingServer(true);
     try {
       await agent.stub.addServer(mcpName.trim(), mcpUrl.trim());
       setMcpName("");
       setMcpUrl("");
-    } catch (e) {
-      console.error("Failed to add MCP server:", e);
     } finally {
       setIsAddingServer(false);
     }
   };
 
   const handleRemoveServer = async (serverId: string) => {
-    try {
-      await agent.stub.removeServer(serverId);
-    } catch (e) {
-      console.error("Failed to remove MCP server:", e);
-    }
+    await agent.stub.removeServer(serverId);
   };
 
   const serverEntries = Object.entries(mcpState.servers);
@@ -387,16 +412,20 @@ function Chat() {
     }
   }, [isStreaming]);
 
-  const addFiles = useCallback((files: FileList | File[]) => {
+  const addFiles = useCallback((files: FileList | Array<File>) => {
     const images = Array.from(files).filter((f) => f.type.startsWith("image/"));
-    if (images.length === 0) return;
+    if (images.length === 0) {
+      return;
+    }
     setAttachments((prev) => [...prev, ...images.map(createAttachment)]);
   }, []);
 
   const removeAttachment = useCallback((id: string) => {
     setAttachments((prev) => {
       const att = prev.find((a) => a.id === id);
-      if (att) URL.revokeObjectURL(att.preview);
+      if (att) {
+        URL.revokeObjectURL(att.preview);
+      }
       return prev.filter((a) => a.id !== id);
     });
   }, []);
@@ -404,13 +433,17 @@ function Chat() {
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (e.dataTransfer.types.includes("Files")) setIsDragging(true);
+    if (e.dataTransfer.types.includes("Files")) {
+      setIsDragging(true);
+    }
   }, []);
 
   const handleDragLeave = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (e.currentTarget === e.target) setIsDragging(false);
+    if (e.currentTarget === e.target) {
+      setIsDragging(false);
+    }
   }, []);
 
   const handleDrop = useCallback(
@@ -418,7 +451,9 @@ function Chat() {
       e.preventDefault();
       e.stopPropagation();
       setIsDragging(false);
-      if (e.dataTransfer.files.length > 0) addFiles(e.dataTransfer.files);
+      if (e.dataTransfer.files.length > 0) {
+        addFiles(e.dataTransfer.files);
+      }
     },
     [addFiles]
   );
@@ -426,12 +461,16 @@ function Chat() {
   const handlePaste = useCallback(
     (e: React.ClipboardEvent) => {
       const items = e.clipboardData?.items;
-      if (!items) return;
-      const files: File[] = [];
+      if (!items) {
+        return;
+      }
+      const files: Array<File> = [];
       for (const item of items) {
         if (item.kind === "file") {
           const file = item.getAsFile();
-          if (file) files.push(file);
+          if (file) {
+            files.push(file);
+          }
         }
       }
       if (files.length > 0) {
@@ -444,25 +483,33 @@ function Chat() {
 
   const send = useCallback(async () => {
     const text = input.trim();
-    if ((!text && attachments.length === 0) || isStreaming) return;
+    if ((!text && attachments.length === 0) || isStreaming) {
+      return;
+    }
     setInput("");
 
     const parts: Array<
       | { type: "text"; text: string }
       | { type: "file"; mediaType: string; url: string }
     > = [];
-    if (text) parts.push({ type: "text", text });
+    if (text) {
+      parts.push({ type: "text", text });
+    }
 
     for (const att of attachments) {
       const dataUri = await fileToDataUri(att.file);
       parts.push({ type: "file", mediaType: att.mediaType, url: dataUri });
     }
 
-    for (const att of attachments) URL.revokeObjectURL(att.preview);
+    for (const att of attachments) {
+      URL.revokeObjectURL(att.preview);
+    }
     setAttachments([]);
 
-    sendMessage({ role: "user", parts });
-    if (textareaRef.current) textareaRef.current.style.height = "auto";
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+    }
+    await sendMessage({ role: "user", parts });
   }, [input, attachments, isStreaming, sendMessage]);
 
   return (
@@ -565,7 +612,9 @@ function Chat() {
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
-                        handleAddServer();
+                        handleAddServer().catch(
+                          reportError("Failed to add MCP server")
+                        );
                       }}
                       className="space-y-2"
                     >
@@ -641,13 +690,15 @@ function Chat() {
                                     variant="primary"
                                     size="sm"
                                     icon={<SignInIcon size={12} />}
-                                    onClick={() =>
-                                      window.open(
-                                        server.auth_url as string,
-                                        "oauth",
-                                        "width=600,height=800"
-                                      )
-                                    }
+                                    onClick={() => {
+                                      if (server.auth_url) {
+                                        window.open(
+                                          server.auth_url,
+                                          "oauth",
+                                          "width=600,height=800"
+                                        );
+                                      }
+                                    }}
                                   >
                                     Auth
                                   </Button>
@@ -658,7 +709,11 @@ function Chat() {
                                 shape="square"
                                 aria-label="Remove server"
                                 icon={<TrashIcon size={12} />}
-                                onClick={() => handleRemoveServer(id)}
+                                onClick={() => {
+                                  handleRemoveServer(id).catch(
+                                    reportError("Failed to remove MCP server")
+                                  );
+                                }}
                               />
                             </div>
                           </div>
@@ -718,7 +773,7 @@ function Chat() {
                         sendMessage({
                           role: "user",
                           parts: [{ type: "text", text: prompt }]
-                        });
+                        }).catch(reportError("Failed to send message"));
                       }}
                     >
                       {prompt}
@@ -751,13 +806,19 @@ function Chat() {
                       <ToolPartView
                         key={key}
                         part={part}
-                        addToolApprovalResponse={addToolApprovalResponse}
+                        addToolApprovalResponse={(response) => {
+                          Promise.resolve(
+                            addToolApprovalResponse(response)
+                          ).catch(reportError("Failed to send tool approval"));
+                        }}
                       />
                     );
                   }
 
                   if (part.type === "reasoning") {
-                    if (!part.text.trim()) return null;
+                    if (!part.text.trim()) {
+                      return null;
+                    }
                     const isDone = part.state === "done" || !isStreaming;
                     return (
                       <div key={key} className="flex justify-start">
@@ -808,7 +869,9 @@ function Chat() {
                   }
 
                   if (part.type === "text") {
-                    if (!part.text) return null;
+                    if (!part.text) {
+                      return null;
+                    }
 
                     if (isUser) {
                       return (
@@ -851,7 +914,7 @@ function Chat() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            send();
+            send().catch(reportError("Failed to send message"));
           }}
           className="max-w-3xl mx-auto px-5 py-4"
         >
@@ -863,7 +926,9 @@ function Chat() {
             aria-label="Upload image attachments"
             className="hidden"
             onChange={(e) => {
-              if (e.target.files) addFiles(e.target.files);
+              if (e.target.files) {
+                addFiles(e.target.files);
+              }
               e.target.value = "";
             }}
           />
@@ -911,7 +976,7 @@ function Chat() {
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  send();
+                  send().catch(reportError("Failed to send message"));
                 }
               }}
               onInput={(e) => {
@@ -936,7 +1001,9 @@ function Chat() {
                 shape="square"
                 aria-label="Stop generation"
                 icon={<StopIcon size={18} />}
-                onClick={stop}
+                onClick={() => {
+                  stop().catch(reportError("Failed to stop generation"));
+                }}
                 className="mb-0.5"
               />
             ) : (

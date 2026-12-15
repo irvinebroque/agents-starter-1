@@ -1,7 +1,9 @@
 import { createWorkersAI } from "workers-ai-provider";
-import { callable, routeAgentRequest, type Schedule } from "agents";
+import { callable, routeAgentRequest } from "agents";
+import type { Schedule } from "agents";
 import { getSchedulePrompt, scheduleSchema } from "agents/schedule";
-import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
+import { AIChatAgent } from "@cloudflare/ai-chat";
+import type { OnChatMessageOptions } from "@cloudflare/ai-chat";
 import {
   convertToModelMessages,
   pruneMessages,
@@ -143,14 +145,16 @@ If the user asks to schedule a task, use the schedule tool to schedule the task.
                   : when.type === "cron"
                     ? when.cron
                     : null;
-            if (!input) return "Invalid schedule type";
+            if (!input) {
+              return "Invalid schedule type";
+            }
             try {
-              this.schedule(input, "executeTask", description, {
+              await this.schedule(input, "executeTask", description, {
                 idempotent: true
               });
               return `Task scheduled: "${description}" (${when.type}: ${input})`;
             } catch (error) {
-              return `Error scheduling task: ${error}`;
+              return `Error scheduling task: ${String(error)}`;
             }
           }
         }),
@@ -171,10 +175,13 @@ If the user asks to schedule a task, use the schedule tool to schedule the task.
           }),
           execute: async ({ taskId }) => {
             try {
-              this.cancelSchedule(taskId);
+              const cancelled = await this.cancelSchedule(taskId);
+              if (!cancelled) {
+                return `Task ${taskId} not found.`;
+              }
               return `Task ${taskId} cancelled.`;
             } catch (error) {
-              return `Error cancelling task: ${error}`;
+              return `Error cancelling task: ${String(error)}`;
             }
           }
         })

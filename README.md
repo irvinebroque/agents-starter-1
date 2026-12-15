@@ -10,6 +10,8 @@ Uses Workers AI (no API key required), with tools for weather, timezone detectio
 
 ## Quick start
 
+Use Node.js 22.18+ on the 22.x line, or Node.js 24 or later.
+
 ```bash
 npx create-cloudflare@latest --template cloudflare/agents-starter
 cd agents-starter
@@ -26,6 +28,8 @@ npm run dev
 > needed, but a Cloudflare login is.
 
 Open [http://localhost:5173](http://localhost:5173) to see your agent in action.
+
+Run `npm run check` to check formatting, lint with [Cloudflare’s Workers preset](https://github.com/cloudflare/oxlint-config), and type-check the project.
 
 Try these prompts to see the different features:
 
